@@ -1,0 +1,22 @@
+# Runtime data: OAuth secrets/tokens, tunnel URL, audit logs, snapshots. NEVER commit.
+.bridge_data/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Local workspaces / backups
+gemini-workspace/
+*.bridge_bak_*
+.bridge_tmp/
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db

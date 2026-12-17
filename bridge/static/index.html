@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gemini 本地工作区控制台</title>
+<style>
+  :root {
+    --bg: #0b1220; --card: #131c2e; --border: #24324d; --text: #e2e8f0;
+    --muted: #94a3b8; --blue: #3b82f6; --green: #10b981; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0; }
+  .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 14px; }
+  .badge.ro { background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
+  .badge.rw { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.45); }
+  .badge.kill { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.5); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 16px; color: #f8fafc; }
+  .muted { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+  button { border: none; border-radius: 9px; padding: 10px 15px; font-size: 14px; font-weight: 600; cursor: pointer; color: #fff; background: #334155; }
+  button:hover { filter: brightness(1.1); }
+  .btn-blue { background: var(--blue); }
+  .btn-green { background: var(--green); }
+  .btn-amber { background: #d97706; }
+  .btn-red { background: var(--red); }
+  .btn-sm { padding: 6px 10px; font-size: 12px; }
+  input[type=text], textarea, select {
+    width: 100%; background: #09101d; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 11px; font-size: 13px; font-family: Consolas, monospace;
+  }
+  .kv { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  .kv code { flex: 1; background: #09101d; border: 1px solid var(--border); padding: 8px 10px; border-radius: 8px; font-size: 13px; word-break: break-all; color: #93c5fd; }
+  .pin-box { font-size: 32px; letter-spacing: 8px; font-weight: 800; color: #fcd34d; background: #09101d; border: 1px dashed #d97706; border-radius: 10px; padding: 10px 16px; text-align: center; margin: 8px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #1e293b; }
+  th { color: var(--muted); font-weight: 600; }
+  .ok-dot { color: #34d399; } .err-dot { color: #f87171; }
+  details summary { cursor: pointer; color: #93c5fd; font-weight: 600; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: #1e293b; border: 1px solid var(--blue); padding: 10px 16px; border-radius: 10px; display: none; font-size: 14px; z-index: 99; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Gemini 本地工作区控制台</h1>
+      <div class="muted">仅限本机访问（127.0.0.1），不会暴露到公网</div>
+    </div>
+    <div id="statusBadge" class="badge ro">加载中...</div>
+  </header>
+
+  <div class="card">
+    <h2>1. 权限与总开关</h2>
+    <div class="muted">平时保持“只读模式”即可让 Gemini 阅读和总结文件；需要它改文件或跑 Python 时，再点“允许修改”。</div>
+    <div class="row">
+      <button class="btn-amber" onclick="arm(30)">允许修改（30 分钟）</button>
+      <button class="btn-green" onclick="disarm()">恢复只读</button>
+      <button class="btn-blue" onclick="openWorkspace()">打开工作区文件夹</button>
+      <button class="btn-red" id="killBtn" onclick="killBridge()">一键断网</button>
+      <button class="btn-green" id="resumeBtn" style="display:none" onclick="resumeBridge()">恢复连接</button>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer">
+        <input type="checkbox" id="shellCheck" onchange="toggleShell(this.checked)" />
+        允许运行 Shell 命令行（进阶，风险较高；不勾选时仍可运行 Python）
+      </label>
+    </div>
+    <div class="muted" style="margin-top:8px">工作区路径：<code id="wsPath">-</code></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>2. 填进 Gemini 的连接信息</h2>
+      <div class="muted">先启动 Tailscale Funnel 或 Cloudflare Tunnel，把得到的 https 网址填到下面保存：</div>
+      <div class="row">
+        <input id="pubUrlInput" type="text" placeholder="例如 https://your-pc.tailnet.ts.net" />
+        <button class="btn-blue btn-sm" onclick="savePublicUrl()">保存公网网址</button>
+      </div>
+      <div class="muted" style="margin-top:10px">MCP 服务器网址（填到 Gemini 第一格）：</div>
+      <div class="kv"><code id="mcpUrl">-</code><button class="btn-sm" onclick="copyEl('mcpUrl')">复制</button></div>
+      <div class="muted">OAuth 客户端 ID（展开“其他设置”第一格）：</div>
+      <div class="kv"><code id="clientId">-</code><button class="btn-sm" onclick="copyEl('clientId')">复制</button></div>
+      <div class="muted">OAuth 客户端密钥（展开“其他设置”第二格）：</div>
+      <div class="kv"><code id="clientSecret">-</code><button class="btn-sm" onclick="copyEl('clientSecret')">复制</button></div>
+      <div class="row">
+        <label class="muted">令牌校验方式：</label>
+        <select id="authMethod" style="width:auto" onchange="setAuthMethod(this.value)">
+          <option value="client_secret_post">client_secret_post（默认）</option>
+          <option value="client_secret_basic">client_secret_basic（备用）</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. 首次连接用的 6 位授权 PIN 码</h2>
+      <div class="muted">在 Gemini 点“下一步”后，网页会跳到授权确认页，把下面这 6 位数字填进去即可完成绑定：</div>
+      <div class="pin-box" id="pinCode">------</div>
+      <div class="muted">剩余有效时间：<span id="pinTtl">-</span> 秒｜当前有效连接数：<span id="tokCount">0</span></div>
+      <div class="row">
+        <button class="btn-sm" onclick="rotatePin()">刷新 PIN 码</button>
+        <button class="btn-amber btn-sm" onclick="revokeAll()">吊销所有已授权连接</button>
+        <button class="btn-red btn-sm" onclick="resetCreds()">重新生成 ID/密钥</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. 最近改动与一键还原</h2>
+    <div class="muted">Gemini 每次改文件或运行代码前都会自动备份。如果改坏了，点“还原”就能回到修改前：</div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn-sm btn-blue" onclick="snapshotNow()">现在手动备份一次</button>
+    </div>
+    <table>
+      <thead><tr><th>时间</th><th>说明</th><th>文件数</th><th>操作</th></tr></thead>
+      <tbody id="snapBody"><tr><td colspan="4" class="muted">暂无快照</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>5. 进阶：多文件项目同步（把外部项目拷进来，改完预览后再拷回去）</summary>
+      <div class="muted" style="margin-top:10px">日常处理单个文档直接复制进桌面“Gemini工作区”即可。如果要处理多文件项目，把原始文件或文件夹路径粘贴在下面（每行一个）：</div>
+      <textarea id="syncPaths" rows="3" placeholder="例如 D:\Projects\my-app" style="margin-top:8px"></textarea>
+      <div class="row">
+        <button class="btn-blue btn-sm" onclick="syncIn()">导入到工作区</button>
+        <button class="btn-sm" onclick="syncPreview()">预览改动</button>
+        <button class="btn-amber btn-sm" onclick="syncApply()">确认写回原文件（自动备份）</button>
+      </div>
+      <pre id="syncOut" class="muted" style="background:#09101d;padding:10px;border-radius:8px;overflow:auto;max-height:220px;display:none"></pre>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>6. 操作记录（Gemini 最近做了什么）</h2>
+    <table>
+      <thead><tr><th>时间</th><th>操作</th><th>状态</th><th>摘要</th></tr></thead>
+      <tbody id="logBody"><tr><td colspan="4" class="muted">暂无记录</td></tr></tbody>
+    </table>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 2600);
+}
+async function post(url, body={}) {
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  return r.json();
+}
+function copyEl(id) {
+  navigator.clipboard.writeText(document.getElementById(id).textContent).then(() => toast('已复制到剪贴板'));
+}
+async function arm(m) { await post('/api/arm', {minutes:m}); toast('已开启修改权限（30分钟）'); refresh(); }
+async function disarm() { await post('/api/disarm'); toast('已恢复只读模式'); refresh(); }
+async function toggleShell(v) { await post('/api/shell', {enabled:v}); toast(v ? '已勾选允许 Shell' : '已关闭 Shell'); refresh(); }
+async function killBridge() { if(confirm('确定立刻断开 Gemini 对本机的所有访问？')) { await post('/api/kill'); toast('已一键断网'); refresh(); } }
+async function resumeBridge() { await post('/api/resume'); toast('已恢复为只读模式'); refresh(); }
+async function openWorkspace() { await post('/api/open-workspace'); }
+async function savePublicUrl() {
+  const u = document.getElementById('pubUrlInput').value.trim();
+  const res = await post('/api/public-url', {public_url:u});
+  if (!res.ok) { alert(res.error || '保存失败'); return; }
+  toast('公网网址已保存');
+  refresh();
+}
+async function setAuthMethod(v) { await post('/api/auth-method', {auth_method:v}); toast('已切换令牌校验方式'); }
+async function rotatePin() { await post('/api/rotate-pin'); toast('PIN 码已刷新'); refresh(); }
+async function revokeAll() { if(confirm('确定吊销所有已授权的 Gemini 连接？')) { await post('/api/revoke-all'); toast('已全部吊销'); refresh(); } }
+async function resetCreds() { if(confirm('重新生成后需要在 Gemini 里重新填写新的 ID 和密钥，确定吗？')) { await post('/api/reset-creds'); toast('已重新生成 ID 和密钥'); refresh(); } }
+async function snapshotNow() { await post('/api/snapshot'); toast('已创建手动备份'); refresh(); }
+async function rollbackTo(id) {
+  if (!confirm('确定将工作区恢复到此快照？（恢复前会自动备份当前状态）')) return;
+  const res = await post('/api/rollback', {snapshot_id:id});
+  if (!res.ok) { alert(res.error); return; }
+  toast('工作区已成功还原');
+  refresh();
+}
+async function syncIn() {
+  const paths = document.getElementById('syncPaths').value;
+  const res = await post('/api/sync/in', {paths});
+  const pre = document.getElementById('syncOut');
+  pre.style.display = 'block';
+  pre.textContent = JSON.stringify(res, null, 2);
+  refresh();
+}
+async function syncPreview() {
+  const r = await fetch('/api/sync/preview');
+  const res = await r.json();
+  const pre = document.getElementById('syncOut');
+  pre.style.display = 'block';
+  pre.textContent = JSON.stringify(res.preview, null, 2);
+}
+async function syncApply() {
+  if (!confirm('确定将工作区的修改写回原文件？（原文件会自动保留 .bridge_bak 备份）')) return;
+  const res = await post('/api/sync/apply', {confirm:true});
+  const pre = document.getElementById('syncOut');
+  pre.style.display = 'block';
+  pre.textContent = JSON.stringify(res, null, 2);
+  toast('写回完成');
+}
+function fmtSec(s) {
+  const m = Math.floor(s/60), r = s%60;
+  return `${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`;
+}
+async function refresh() {
+  try {
+    const data = await (await fetch('/api/overview')).json();
+    const st = data.state;
+    const badge = document.getElementById('statusBadge');
+    if (st.killed) {
+      badge.className = 'badge kill'; badge.textContent = '已一键断网';
+      document.getElementById('killBtn').style.display = 'none';
+      document.getElementById('resumeBtn').style.display = 'inline-block';
+    } else if (st.write_armed) {
+      badge.className = 'badge rw'; badge.textContent = `允许修改（剩余 ${fmtSec(st.remaining_seconds)}）`;
+      document.getElementById('killBtn').style.display = 'inline-block';
+      document.getElementById('resumeBtn').style.display = 'none';
+    } else {
+      badge.className = 'badge ro'; badge.textContent = '只读模式（安全）';
+      document.getElementById('killBtn').style.display = 'inline-block';
+      document.getElementById('resumeBtn').style.display = 'none';
+    }
+    document.getElementById('shellCheck').checked = !!st.shell_enabled;
+    document.getElementById('wsPath').textContent = data.workspace_dir;
+    if (document.activeElement.id !== 'pubUrlInput') {
+      document.getElementById('pubUrlInput').value = data.public_url || '';
+    }
+    document.getElementById('mcpUrl').textContent = data.mcp_url;
+    document.getElementById('clientId').textContent = data.oauth.client_id;
+    document.getElementById('clientSecret').textContent = data.oauth.client_secret;
+    document.getElementById('authMethod').value = data.oauth.auth_method;
+    document.getElementById('pinCode').textContent = data.oauth.pin;
+    document.getElementById('pinTtl').textContent = data.oauth.pin_remaining_seconds;
+    document.getElementById('tokCount').textContent = data.oauth.active_tokens;
+
+    const sb = document.getElementById('snapBody');
+    sb.innerHTML = data.snapshots.length ? data.snapshots.map(s => `
+      <tr>
+        <td>${s.ts.replace('T',' ').slice(0,19)}</td>
+        <td>${s.reason || '-'}</td>
+        <td>${s.file_count}</td>
+        <td><button class="btn-sm" onclick="rollbackTo('${s.id}')">还原到此版本</button></td>
+      </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无快照</td></tr>';
+
+    const lb = document.getElementById('logBody');
+    lb.innerHTML = data.logs.length ? data.logs.map(l => `
+      <tr>
+        <td>${l.ts.replace('T',' ').slice(11,19)}</td>
+        <td><code>${l.tool}</code></td>
+        <td class="${l.ok ? 'ok-dot' : 'err-dot'}">${l.ok ? '成功' : '拦截/失败'}</td>
+        <td class="muted">${(l.detail || '')} ${Object.keys(l.args||{}).length ? JSON.stringify(l.args) : ''}</td>
+      </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无操作记录</td></tr>';
+  } catch (e) {}
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
